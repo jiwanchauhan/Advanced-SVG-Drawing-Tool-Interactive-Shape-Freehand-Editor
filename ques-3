@@ -1,0 +1,380 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Interactive SVG Drawing Tool — ByteXL</title>
+  <style>
+    :root{
+      --bg: #0b1220;
+      --panel: #111a2b;
+      --text: #e7eefc;
+      --muted: #93a0b8;
+      --accent: #4da3ff;
+      --border: #24324e;
+      --canvas: #0e1729;
+    }
+    body.light{
+      --bg: #f6f8fb;
+      --panel: #ffffff;
+      --text: #0e1729;
+      --muted: #4b5568;
+      --accent: #2563eb;
+      --border: #e5e7eb;
+      --canvas: #fbfdff;
+    }
+
+    *{ box-sizing: border-box; }
+    body{
+      margin:0; padding:24px; font-family: ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;
+      background: var(--bg); color: var(--text);
+    }
+    h1{ text-align:center; margin:8px 0 18px; letter-spacing:.3px; }
+
+    .toolbar{
+      display:flex; flex-wrap:wrap; gap:12px; align-items:center; justify-content:center;
+      background: var(--panel); border:1px solid var(--border); border-radius:16px; padding:14px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.2);
+      max-width: 1120px; margin:0 auto 14px;
+    }
+    .toolbar .group{ display:flex; gap:8px; align-items:center; }
+    label{ font-size:14px; color: var(--muted); }
+    select,input[type="number"], input[type="range"], button{
+      background: transparent; color: var(--text); border:1px solid var(--border);
+      border-radius:10px; padding:8px 10px; font-size:14px; outline:none;
+    }
+    input[type="color"]{ border:none; padding:0; width:36px; height:36px; background: transparent; }
+    input[type="range"]{ height:32px; accent-color: var(--accent); }
+    button{
+      cursor:pointer; background: linear-gradient(180deg, rgba(255,255,255,.04), rgba(0,0,0,.08));
+    }
+    button.primary{ border-color: var(--accent); }
+    button:active{ transform: translateY(1px); }
+
+    .hint{ text-align:center; color: var(--muted); margin:8px 0 12px; font-size:14px; }
+
+    .stage-wrap{
+      display:flex; justify-content:center;
+    }
+    .stage{
+      width: 100%; max-width: 1120px; height: 520px; padding:18px; border-radius:20px;
+      border:1px solid var(--border); background: radial-gradient(1200px 600px at 50% 0%, rgba(77,163,255,.08), transparent 60%), var(--panel);
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,.02), 0 10px 40px rgba(0,0,0,.25);
+    }
+
+    svg#board{ width:100%; height:100%; display:block; background: var(--canvas); border-radius:14px; }
+    .badge{ position: absolute; right: 30px; bottom: 24px; font-size:12px; color: var(--muted); }
+
+    .row{ display:flex; align-items:center; gap:6px; }
+    .sep{ width:1px; height:28px; background: var(--border); margin:0 4px; }
+
+  </style>
+</head>
+<body>
+  <h1>Interactive SVG Drawing Tool</h1>
+
+  <div class="toolbar" role="toolbar" aria-label="Drawing controls">
+    <div class="group">
+      <label for="tool">Tool</label>
+      <select id="tool">
+        <option value="free">Freehand</option>
+        <option value="rect">Rectangle</option>
+        <option value="ellipse">Ellipse</option>
+        <option value="line">Line</option>
+        <option value="eraser">Eraser</option>
+      </select>
+    </div>
+
+    <div class="group">
+      <label>Stroke</label>
+      <input id="strokeColor" type="color" value="#3ba6ff" />
+      <label>Fill</label>
+      <input id="fillColor" type="color" value="#000000" />
+    </div>
+
+    <div class="group">
+      <label for="opacity">Fill Opacity</label>
+      <input id="opacity" type="number" min="0" max="1" step="0.01" value="0.15" style="width:72px"/>
+    </div>
+
+    <div class="group">
+      <label for="strokeWidth">Stroke Width</label>
+      <input id="strokeWidth" type="range" min="1" max="20" value="3" />
+    </div>
+
+    <span class="sep" aria-hidden="true"></span>
+
+    <div class="group">
+      <button id="undo">Undo</button>
+      <button id="redo">Redo</button>
+      <button id="clear">Clear</button>
+    </div>
+
+    <span class="sep" aria-hidden="true"></span>
+
+    <div class="group">
+      <button id="saveSvg" class="primary">Save SVG</button>
+      <button id="savePng">Save PNG</button>
+    </div>
+
+    <span class="sep" aria-hidden="true"></span>
+
+    <div class="group">
+      <button id="toggleGrid">Grid: On</button>
+      <button id="toggleTheme">Theme: Dark</button>
+    </div>
+  </div>
+
+  <p class="hint">Tip: choose <b>Freehand</b> to write like in the expected output. Click + drag to draw. Release to finish. Use <b>Eraser</b> and click on any shape to delete it.</p>
+
+  <div class="stage-wrap">
+    <div class="stage">
+      <svg id="board" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" aria-label="SVG drawing canvas">
+        <defs>
+          <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+            <path d="M 24 0 L 0 0 0 24" fill="none" stroke="rgba(100,120,160,.3)" stroke-width="1" />
+          </pattern>
+        </defs>
+        <!-- grid background -->
+        <rect id="gridRect" x="0" y="0" width="100%" height="100%" fill="url(#grid)" opacity="0.6"/>
+        <!-- drawings live inside this group -->
+        <g id="content"></g>
+        <!-- border -->
+        <rect x="6" y="6" width="calc(100% - 12px)" height="calc(100% - 12px)" rx="12" ry="12" fill="none" stroke="rgba(0,0,0,.35)"/>
+      </svg>
+    </div>
+  </div>
+
+  <script>
+    const svg = document.getElementById('board');
+    const content = document.getElementById('content');
+
+    const toolSel = document.getElementById('tool');
+    const strokeColor = document.getElementById('strokeColor');
+    const fillColor = document.getElementById('fillColor');
+    const opacity = document.getElementById('opacity');
+    const strokeWidth = document.getElementById('strokeWidth');
+
+    const undoBtn = document.getElementById('undo');
+    const redoBtn = document.getElementById('redo');
+    const clearBtn = document.getElementById('clear');
+    const saveSvgBtn = document.getElementById('saveSvg');
+    const savePngBtn = document.getElementById('savePng');
+    const toggleGridBtn = document.getElementById('toggleGrid');
+    const toggleThemeBtn = document.getElementById('toggleTheme');
+
+    let isDrawing = false;
+    let currentEl = null;
+    let start = {x:0, y:0};
+
+    const undoStack = [];
+    const redoStack = [];
+
+    function pushHistory(){
+      redoStack.length = 0;
+      undoStack.push(content.innerHTML);
+      if (undoStack.length > 100) undoStack.shift();
+      refreshUndoRedo();
+    }
+    function refreshUndoRedo(){
+      undoBtn.disabled = undoStack.length === 0;
+      redoBtn.disabled = redoStack.length === 0;
+    }
+    refreshUndoRedo();
+
+    function getSVGPoint(evt){
+      const pt = svg.createSVGPoint();
+      pt.x = evt.clientX; pt.y = evt.clientY;
+      return pt.matrixTransform(svg.getScreenCTM().inverse());
+    }
+
+    // initialize first history state
+    pushHistory();
+
+    svg.addEventListener('mousedown', (e) => {
+      // ignore clicks on UI border rects
+      if (e.target === svg) return; // click empty area inside SVG (outside viewBox) — ignore
+      const p = getSVGPoint(e);
+      start = {x: p.x, y: p.y};
+      const tool = toolSel.value;
+
+      if (tool === 'eraser') {
+        if (e.target.closest('#content')){
+          e.target.closest('#content').removeChild(e.target);
+          pushHistory();
+        }
+        return;
+      }
+
+      isDrawing = true;
+
+      if (tool === 'free'){
+        currentEl = document.createElementNS('http://www.w3.org/2000/svg','path');
+        currentEl.setAttribute('d', `M ${p.x} ${p.y}`);
+        applyStyle(currentEl, true);
+        content.appendChild(currentEl);
+      } else if (tool === 'rect'){
+        currentEl = document.createElementNS('http://www.w3.org/2000/svg','rect');
+        currentEl.setAttribute('x', p.x);
+        currentEl.setAttribute('y', p.y);
+        currentEl.setAttribute('width', 0);
+        currentEl.setAttribute('height', 0);
+        applyStyle(currentEl);
+        content.appendChild(currentEl);
+      } else if (tool === 'ellipse'){
+        currentEl = document.createElementNS('http://www.w3.org/2000/svg','ellipse');
+        currentEl.setAttribute('cx', p.x);
+        currentEl.setAttribute('cy', p.y);
+        currentEl.setAttribute('rx', 0);
+        currentEl.setAttribute('ry', 0);
+        applyStyle(currentEl);
+        content.appendChild(currentEl);
+      } else if (tool === 'line'){
+        currentEl = document.createElementNS('http://www.w3.org/2000/svg','line');
+        currentEl.setAttribute('x1', p.x);
+        currentEl.setAttribute('y1', p.y);
+        currentEl.setAttribute('x2', p.x);
+        currentEl.setAttribute('y2', p.y);
+        applyStyle(currentEl, true);
+        content.appendChild(currentEl);
+      }
+    });
+
+    svg.addEventListener('mousemove', (e) => {
+      if (!isDrawing || !currentEl) return;
+      const p = getSVGPoint(e);
+      const tool = toolSel.value;
+
+      if (tool === 'free'){
+        const d = currentEl.getAttribute('d') + ` L ${p.x} ${p.y}`;
+        currentEl.setAttribute('d', d);
+      } else if (tool === 'rect'){
+        const x = Math.min(p.x, start.x);
+        const y = Math.min(p.y, start.y);
+        const w = Math.abs(p.x - start.x);
+        const h = Math.abs(p.y - start.y);
+        currentEl.setAttribute('x', x);
+        currentEl.setAttribute('y', y);
+        currentEl.setAttribute('width', w);
+        currentEl.setAttribute('height', h);
+      } else if (tool === 'ellipse'){
+        currentEl.setAttribute('cx', (start.x + p.x)/2);
+        currentEl.setAttribute('cy', (start.y + p.y)/2);
+        currentEl.setAttribute('rx', Math.abs(p.x - start.x)/2);
+        currentEl.setAttribute('ry', Math.abs(p.y - start.y)/2);
+      } else if (tool === 'line'){
+        currentEl.setAttribute('x2', p.x);
+        currentEl.setAttribute('y2', p.y);
+      }
+    });
+
+    window.addEventListener('mouseup', () => {
+      if (!isDrawing) return;
+      isDrawing = false; currentEl = null; pushHistory();
+    });
+
+    function applyStyle(el, noFill=false){
+      el.setAttribute('stroke', strokeColor.value);
+      el.setAttribute('stroke-width', strokeWidth.value);
+      if (noFill){
+        el.setAttribute('fill', 'none');
+      } else {
+        el.setAttribute('fill', fillColor.value);
+        el.setAttribute('fill-opacity', clamp01(parseFloat(opacity.value)));
+      }
+      el.setAttribute('stroke-linecap', 'round');
+      el.setAttribute('stroke-linejoin', 'round');
+    }
+
+    function clamp01(v){ return Math.max(0, Math.min(1, isNaN(v)?0:v)); }
+
+    // Undo / Redo / Clear
+    undoBtn.addEventListener('click', () => {
+      if (undoStack.length > 1){
+        const cur = undoStack.pop();
+        redoStack.push(cur);
+        content.innerHTML = undoStack[undoStack.length-1] || '';
+        refreshUndoRedo();
+      }
+    });
+    redoBtn.addEventListener('click', () => {
+      if (redoStack.length){
+        const next = redoStack.pop();
+        undoStack.push(next);
+        content.innerHTML = next;
+        refreshUndoRedo();
+      }
+    });
+    clearBtn.addEventListener('click', () => { content.innerHTML=''; pushHistory(); });
+
+    // Save SVG
+    saveSvgBtn.addEventListener('click', () => {
+      const clone = svg.cloneNode(true);
+      // remove grid overlay when exporting? keep it off
+      clone.querySelector('#gridRect')?.setAttribute('display','none');
+      const serializer = new XMLSerializer();
+      let source = serializer.serializeToString(clone);
+      if(!source.match(/^<svg[^>]+xmlns=/)){
+        source = source.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      source = '<?xml version="1.0" standalone="no"?>\r\n' + source;
+      const url = URL.createObjectURL(new Blob([source], {type: 'image/svg+xml;charset=utf-8'}));
+      download(url, 'drawing.svg');
+    });
+
+    // Save PNG
+    savePngBtn.addEventListener('click', async () => {
+      const serializer = new XMLSerializer();
+      const clone = svg.cloneNode(true);
+      clone.querySelector('#gridRect')?.setAttribute('display','none');
+      const svgStr = serializer.serializeToString(clone);
+      const url = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgStr);
+
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        const rect = svg.getBoundingClientRect();
+        canvas.width = rect.width; canvas.height = rect.height;
+        const ctx = canvas.getContext('2d');
+        // white background for PNG
+        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--canvas') || '#ffffff';
+        ctx.fillRect(0,0,canvas.width, canvas.height);
+        ctx.drawImage(img,0,0,canvas.width, canvas.height);
+        canvas.toBlob(b => download(URL.createObjectURL(b), 'drawing.png'));
+      };
+      img.src = url;
+    });
+
+    function download(url, filename){
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(()=>URL.revokeObjectURL(url), 1000);
+    }
+
+    // Grid + Theme toggles
+    let gridOn = true; let dark = true;
+    toggleGridBtn.addEventListener('click', () => {
+      gridOn = !gridOn;
+      document.getElementById('gridRect').setAttribute('display', gridOn ? 'block':'none');
+      toggleGridBtn.textContent = `Grid: ${gridOn? 'On':'Off'}`;
+    });
+    toggleThemeBtn.addEventListener('click', () => {
+      dark = !dark;
+      document.body.classList.toggle('light', !dark);
+      toggleThemeBtn.textContent = `Theme: ${dark? 'Dark':'Light'}`;
+    });
+
+    // Live style updates for ongoing drawings not retroactive – that is expected
+    [strokeColor, fillColor, opacity, strokeWidth].forEach(inp => inp.addEventListener('change', () =>{
+      // no-op, styles apply to new shapes
+    }));
+
+    // Accessibility: keyboard erase (Delete) on last element
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Delete' || e.key === 'Backspace'){
+        const last = content.lastElementChild; if (last){ content.removeChild(last); pushHistory(); }
+      }
+    });
+  </script>
+</body>
+</html>
